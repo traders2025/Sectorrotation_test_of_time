@@ -131,6 +131,31 @@ def wald_path(y, trim=0.15, lags=12):
     return W, delta
 
 
+def wald_path_fast(y, trim=0.15, lags=12):
+    """The Wald statistics of wald_path, computed in closed form for all break dates at once (same OLS,
+    Newey-West Bartlett weights and lags); checked against wald_path on every observed series."""
+    y = np.asarray(y, float); T = len(y); lo, hi = int(T * trim), int(T * (1 - trim))
+    taus = np.arange(lo, hi + 1); n1 = taus.astype(float); n2 = T - n1; K = len(taus); ii = np.arange(K)
+    cs = np.r_[0, np.cumsum(y)]
+    m1 = cs[taus] / n1; m2 = (cs[-1] - cs[taus]) / n2
+    E = y[None, :] - np.where(np.arange(T)[None, :] >= taus[:, None], m2[:, None], m1[:, None])
+    S00 = np.zeros(K); S01 = np.zeros(K); S11 = np.zeros(K)
+    for l in range(lags + 1):
+        P = E[:, l:] * E[:, :T - l] if l else E * E
+        suf = np.concatenate([np.cumsum(P[:, ::-1], axis=1)[:, ::-1], np.zeros((K, 1))], axis=1)
+        a_t = suf[ii, np.clip(taus - l, 0, T - l)]; a_tl = suf[ii, np.clip(taus, 0, T - l)]
+        if l == 0:
+            S00 += suf[:, 0]; S01 += a_t; S11 += a_t
+        else:
+            wl = 1 - l / (lags + 1)
+            S00 += 2 * wl * suf[:, 0]; S01 += wl * (a_t + a_tl); S11 += 2 * wl * a_tl
+    det = T * n2 - n2 * n2
+    A = np.stack([[n2 / det, -n2 / det], [-n2 / det, T / det]]); S = np.stack([[S00, S01], [S01, S11]])
+    V = np.einsum('ijk,jlk,lmk->imk', A, S, A)
+    Wp = np.full(T, np.nan); Wp[taus] = (m2 - m1) ** 2 / V[1, 1]
+    return Wp
+
+
 def sup_lr(y, trim=0.15):
     """LS (homoskedastic F) statistic path, fast; used inside the bootstrap."""
     T = len(y); lo, hi = int(T * trim), int(T * (1 - trim))
@@ -146,6 +171,7 @@ def sup_lr(y, trim=0.15):
 brk = []
 paths = {}
 rng = np.random.default_rng(99)
+rngW = np.random.default_rng(199)  # separate stream for the HAC sup-Wald draws, so the sup-F draws are unchanged
 for nm, y in SER.items():
     T = len(y)
     W, delta = wald_path(y)
@@ -153,16 +179,17 @@ for nm, y in SER.items():
     tau_hat = taus[np.argmax(F)]
     # bootstrap the null of a constant mean: stationary block bootstrap (mean block 12 months) of the demeaned series
     yc = y - y.mean(); ar = np.arange(T)
-    supF_b = np.empty(B); supW_b = np.empty(200)
+    supF_b = np.empty(B); supW_b = np.empty(B)
     for b in range(B):
         st = rng.integers(0, T, T); nb = rng.random(T) < 1 / 12; nb[0] = True
         last = np.maximum.accumulate(np.where(nb, ar, 0)); yb = yc[(st[last] + ar - last) % T]
         supF_b[b] = sup_lr(yb)[0].max()
-    # HAC sup-Wald bootstrap with fewer draws (costly)
-    for b in range(200):
-        st = rng.integers(0, T, T); nb = rng.random(T) < 1 / 12; nb[0] = True
+    # HAC sup-Wald bootstrap with the same number of draws as sup-F (B); the first version used 200
+    assert np.allclose(wald_path_fast(y), W, rtol=1e-9, equal_nan=True)
+    for b in range(B):
+        st = rngW.integers(0, T, T); nb = rngW.random(T) < 1 / 12; nb[0] = True
         last = np.maximum.accumulate(np.where(nb, ar, 0)); yb = yc[(st[last] + ar - last) % T]
-        Wb, _ = wald_path(yb)
+        Wb = wald_path_fast(yb)
         supW_b[b] = np.nanmax(Wb)
     i99 = int(np.where(dates_m >= pd.Timestamp('1999-01-31'))[0][0])
     X = np.column_stack([np.ones(T), (np.arange(T) >= i99).astype(float)])

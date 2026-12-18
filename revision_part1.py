@@ -170,27 +170,43 @@ ext = dict(min=R.min().min(), max=R.max().max(), q=q,
            n_abs10=int((R.abs() > 0.10).sum().sum()), n_abs10_2933=int((R['1929':'1933'].abs() > 0.10).sum().sum()),
            worst_days=R.min(axis=1).nsmallest(5), best_days=R.max(axis=1).nlargest(5))
 out['ext'] = ext
-lo_, hi_ = R.stack().quantile([0.005, 0.995])
-RW = R.clip(lower=lo_, upper=hi_)
+# Ex-ante winsorization: each ranking window's daily returns are clipped at the 0.5th and 99.5th percentiles of all
+# daily industry returns observed up to the last day of that window (pooled over industries), so that no ranking
+# uses information from after the rebalancing date. (The first version used full-sample thresholds.)
+_RV = R.values
+_QCACHE = {}
 
 
-def periods_from(Rsrc, base, c):
-    """Recompute ranking returns of the base periods using an alternative daily return panel."""
+def exante_bounds(cut):
+    if cut not in _QCACHE:
+        v = _RV[:cut].ravel(); v = v[~np.isnan(v)]
+        _QCACHE[cut] = tuple(np.quantile(v, [0.005, 0.995]))
+    return _QCACHE[cut]
+
+
+def periods_from(Rsrc, base, c, how='compound'):
+    """Recompute ranking returns of the base periods using an alternative daily panel.
+    how='compound': compounded return of the window; 'winsor': the same after ex-ante winsorization;
+    'mean': arithmetic mean of the panel over the window (used for the mean daily rank)."""
     f, L = c
     newp = []
     MK = U._MK
-    if f == 'W':
-        for (s, e, past) in base:
-            pos = s + U._OFF
-            prevk = wk[pos - 1]
-            sel = np.where(wk == prevk)[0]
-            newp.append((s, e, (1 + Rsrc.iloc[sel]).prod() - 1))
-    else:
-        for (s, e, past) in base:
-            pos = s + U._OFF
+    for (s, e, past) in base:
+        pos = s + U._OFF
+        if f == 'W':
+            sel = np.where(wk == wk[pos - 1])[0]
+        else:
             m0 = MK[pos]
             sel = np.where((MK >= m0 - L) & (MK <= m0 - 1))[0]
-            newp.append((s, e, (1 + Rsrc.iloc[sel]).prod() - 1))
+        X = Rsrc.iloc[sel]
+        if how == 'mean':
+            sig = X.mean()
+        elif how == 'winsor':
+            lo_b, hi_b = exante_bounds(sel.max() + 1)
+            sig = (1 + X.clip(lower=lo_b, upper=hi_b)).prod() - 1
+        else:
+            sig = (1 + X).prod() - 1
+        newp.append((s, e, sig))
     return newp
 
 
@@ -199,8 +215,8 @@ RK = R.rank(axis=1, pct=True)
 win = []
 for c in CONFIGS:
     base = U.periods(*c)
-    alts = {'Winsorized (0.5%/99.5%)': periods_from(RW, base, c),
-            'Mean daily rank': [(s, e, p) for (s, e, _), (_, _, p) in zip(base, periods_from(RK - 0.5, base, c))]}
+    alts = {'Winsorized (0.5%/99.5%)': periods_from(R, base, c, how='winsor'),
+            'Mean daily rank': periods_from(RK, base, c, how='mean')}
     row0 = dict(freq=c[0], L=c[1])
     for g in ['W', 'M', 'L', 'EW']:
         row0[f'base_{g}'] = U.sr(gr(c, g))
@@ -212,6 +228,7 @@ for c in CONFIGS:
         row0[f'{lab}_chg'] = chg
     win.append(row0)
 out['win'] = pd.DataFrame(win)
+out['win_bounds'] = pd.DataFrame(sorted(_QCACHE.items()), columns=['cut', 'bounds'])
 print(out['win'][['freq', 'L', 'base_W', 'Winsorized (0.5%/99.5%)_W', 'Mean daily rank_W', 'Winsorized (0.5%/99.5%)_chg', 'Mean daily rank_chg']].round(3))
 # evaluation excluding crisis years
 exc = []
@@ -268,6 +285,8 @@ print(out['cw'][['freq', 'L', 'cw_W', 'cw_M', 'cw_L', 'cw_EW', 'ew_W', 'ew_EW', 
 small = share['1927-12':'1962-12'].mean().sort_values()
 out['early_share'] = small
 print(small)
+# NOTE: superseded. revision_part1b.py (run next by run_all.py) recomputes out['drop_small'] with the two
+# industries named in the paper (Health Care and Business Equipment) and overwrites this version.
 drop2 = list(small.index[:2])
 uni8 = [t for t in U.TICK if t not in drop2]
 sm8 = []

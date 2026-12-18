@@ -148,7 +148,7 @@ save('rev_break', r"""\begin{table}[H]
 \bottomrule
 \end{tabularx}
 \end{adjustwidth}
-\noindent{\footnotesize{Means are in percent per month. The known-break test regresses the monthly return difference on a constant and a dummy for January 1999 onward, with Newey--West standard errors (12 lags). The unknown-date tests search over all break dates in the central 70\% of the sample (15\% trimming)~\cite{andrews1993}: sup-$F$ is the largest least-squares $F$-statistic and sup-Wald the largest Newey--West Wald statistic. Their $p$-values come from a stationary bootstrap of the demeaned series (mean block length of 12 months; 2000 resamples for sup-$F$ and 200 for sup-Wald), which imposes the null of a constant mean while preserving serial dependence. The estimated break is the first month of the second regime at the least-squares break date~\cite{baiperron1998}. Bold marks $p < 0.05$.}}
+\noindent{\footnotesize{Means are in percent per month. The known-break test regresses the monthly return difference on a constant and a dummy for January 1999 onward, with Newey--West standard errors (12 lags). The unknown-date tests search over all break dates in the central 70\% of the sample (15\% trimming)~\cite{andrews1993}: sup-$F$ is the largest least-squares $F$-statistic and sup-Wald the largest Newey--West Wald statistic. Their $p$-values come from a stationary bootstrap of the demeaned series (mean block length of 12 months; 2000 resamples for each), which imposes the null of a constant mean while preserving serial dependence. The estimated break is the first month of the second regime at the least-squares break date~\cite{baiperron1998}. Bold marks $p < 0.05$.}}
 \end{table}
 """)
 
@@ -321,6 +321,9 @@ for f, L in CONF:
     rows.append(f"{FL[f]}, {win(f, L)} & {n(r.base_W - r.base_EW)} & {n(r['Winsorized (0.5%/99.5%)_W'] - r.base_EW)} & {r['Winsorized (0.5%/99.5%)_chg'] * 100:.0f}\\% & {n(r['Mean daily rank_W'] - r.base_EW)} & {n(r.base_L - r.base_EW)} & {n(r['Winsorized (0.5%/99.5%)_L'] - r.base_EW)} \\\\")
 rows2 = [f"{r.sample} & {n(r.M_W)} & {n(r.M_M)} & {n(r.M_L)} & {n(r.M_EW)} & {n(r.W_W)} & {n(r.W_EW)} \\\\" for r in ex.itertuples()]
 q = o1['ext']['q']
+_b = o1['win_bounds'].bounds
+lo_min = max(x[0] for x in _b) * 100; lo_max = min(x[0] for x in _b) * 100
+hi_min = min(x[1] for x in _b) * 100; hi_max = max(x[1] for x in _b) * 100
 save('rev_outliers', r"""\begin{table}[H]
 \caption{Extreme daily returns: winsorized and rank-based ranking signals, and samples excluding crises, 1928--2025.\label{tab:outliers}}
 \begin{adjustwidth}{-\extralength}{0cm}
@@ -343,7 +346,7 @@ save('rev_outliers', r"""\begin{table}[H]
 \bottomrule
 \end{tabularx}
 \end{adjustwidth}
-\noindent{\footnotesize{Panel A: ``Winsorized'' ranks the industries on ranking-window returns compounded from daily returns winsorized at the 0.5th and 99.5th percentiles of the pooled daily industry returns (""" + f"{q[0.005] * 100:.2f}\\% and {q[0.995] * 100:.2f}\\%" + r"""); holding-period returns are not winsorized. ``Winners changed'' is the percentage of rebalancing dates on which winsorization changes the Winner portfolio. ``Mean daily rank'' ranks the industries on their average daily cross-sectional rank over the window, a signal that ignores the magnitude of returns. Panel B drops the stated years from the evaluation (the strategies are run on the full sample). Returns before transaction costs.}}
+\noindent{\footnotesize{Panel A: ``Winsorized'' ranks the industries on ranking-window returns compounded from daily returns winsorized at the 0.5th and 99.5th percentiles of all daily industry returns observed up to the end of each ranking window, so that the thresholds use no later information (from """ + f"{lo_min:.2f}\\% and {hi_min:.2f}\\% for the first rankings, at the end of 1927, to {lo_max:.2f}\\% and {hi_max:.2f}\\%" + r"""); holding-period returns are not winsorized. ``Winners changed'' is the percentage of rebalancing dates on which winsorization changes the Winner portfolio. ``Mean daily rank'' ranks the industries on their average daily cross-sectional rank over the window, a signal that ignores the magnitude of returns. Panel B drops the stated years from the evaluation (the strategies are run on the full sample). Returns before transaction costs.}}
 \end{table}
 """)
 
